@@ -8,7 +8,16 @@ const CUSTOM_AIG_PREFIX = 'custom-';
 const CUSTOM_AIG_OPTION = '__custom__';
 const CUSTOM_AIG_NAME_PATTERN = /^[a-z0-9_-]+$/;
 
-type PriceDraft = { input: string; output: string };
+type PriceDraft = {
+  input: string;
+  output: string;
+  cacheRead: string;
+  cacheReadSameAsInput: boolean;
+};
+
+function emptyPriceDraft(): PriceDraft {
+  return { input: '', output: '', cacheRead: '', cacheReadSameAsInput: true };
+}
 
 function splitModelIds(value: string): string[] {
   const ids: string[] = [];
@@ -25,9 +34,14 @@ function pricesFromConfig(config: UpstreamConfig | null | undefined): Record<str
   for (const id of config?.available_models || []) {
     const price = prices[id];
     if (!price) continue;
+    const input = price.input_usd_per_million === undefined ? '' : String(price.input_usd_per_million);
+    const cacheRead = price.cache_read_usd_per_million;
+    const same = cacheRead === undefined || cacheRead === price.input_usd_per_million;
     drafts[id] = {
-      input: price.input_usd_per_million === undefined ? '' : String(price.input_usd_per_million),
+      input,
       output: price.output_usd_per_million === undefined ? '' : String(price.output_usd_per_million),
+      cacheRead: same ? input : String(cacheRead),
+      cacheReadSameAsInput: same,
     };
   }
   return drafts;
@@ -41,7 +55,14 @@ function draftToPrices(ids: string[], drafts: Record<string, PriceDraft>): Recor
     const price: ModelPrice = {};
     if (draft.input.trim() !== '') price.input_usd_per_million = Number(draft.input);
     if (draft.output.trim() !== '') price.output_usd_per_million = Number(draft.output);
-    if (price.input_usd_per_million !== undefined || price.output_usd_per_million !== undefined) {
+    if (!draft.cacheReadSameAsInput && draft.cacheRead.trim() !== '') {
+      price.cache_read_usd_per_million = Number(draft.cacheRead);
+    }
+    if (
+      price.input_usd_per_million !== undefined ||
+      price.cache_read_usd_per_million !== undefined ||
+      price.output_usd_per_million !== undefined
+    ) {
       prices[id] = price;
     }
   }
@@ -233,7 +254,7 @@ export const UpstreamModal: React.FC<Props> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm">
-      <div className="bg-color-bg-sidebar w-full max-w-lg max-h-[90vh] overflow-y-auto p-6 rounded-2xl border border-theme-border shadow-2xl relative space-y-6 animate-in fade-in zoom-in-95 duration-200">
+      <div className="bg-color-bg-sidebar w-full max-w-xl max-h-[90vh] overflow-y-auto p-6 rounded-2xl border border-theme-border shadow-2xl relative space-y-6 animate-in fade-in zoom-in-95 duration-200">
         {/* Header */}
         <div className="flex items-center justify-between border-b border-theme-border pb-4">
           <div className="flex items-center space-x-3">
@@ -490,44 +511,107 @@ export const UpstreamModal: React.FC<Props> = ({
             <div className="space-y-1.5">
               <label className="text-xs font-medium text-color-text-muted">{t('upstreams.modelPrices')}</label>
               <p className="text-[11px] text-color-text-muted/75">{t('upstreams.priceHint')}</p>
-              <div className="space-y-2 max-h-48 overflow-y-auto custom-scrollbar pr-1">
-                {splitModelIds(availableModelsStr).map((modelId) => (
-                  <div key={modelId} className="grid grid-cols-1 sm:grid-cols-[minmax(0,1.3fr)_1fr_1fr] gap-2 items-center">
-                    <span className="text-xs font-mono text-color-text-main truncate" title={modelId}>
-                      {modelId}
-                    </span>
-                    <input
-                      type="number"
-                      min="0"
-                      step="any"
-                      inputMode="decimal"
-                      value={priceDrafts[modelId]?.input ?? ''}
-                      onChange={(e) =>
-                        setPriceDrafts((prev) => ({
-                          ...prev,
-                          [modelId]: { input: e.target.value, output: prev[modelId]?.output ?? '' },
-                        }))
-                      }
-                      placeholder={t('upstreams.inputPrice')}
-                      className="w-full px-3 py-2 bg-color-bg-card border border-theme-border rounded-xl text-xs font-mono text-color-text-main placeholder-color-text-muted/50 focus:outline-none focus:border-primary-red transition"
-                    />
-                    <input
-                      type="number"
-                      min="0"
-                      step="any"
-                      inputMode="decimal"
-                      value={priceDrafts[modelId]?.output ?? ''}
-                      onChange={(e) =>
-                        setPriceDrafts((prev) => ({
-                          ...prev,
-                          [modelId]: { input: prev[modelId]?.input ?? '', output: e.target.value },
-                        }))
-                      }
-                      placeholder={t('upstreams.outputPrice')}
-                      className="w-full px-3 py-2 bg-color-bg-card border border-theme-border rounded-xl text-xs font-mono text-color-text-main placeholder-color-text-muted/50 focus:outline-none focus:border-primary-red transition"
-                    />
-                  </div>
-                ))}
+              <div className="space-y-2 max-h-72 overflow-y-auto custom-scrollbar pr-1">
+                {splitModelIds(availableModelsStr).map((modelId) => {
+                  const draft = priceDrafts[modelId] ?? emptyPriceDraft();
+                  const cacheValue = draft.cacheReadSameAsInput ? draft.input : draft.cacheRead;
+                  return (
+                    <div key={modelId} className="space-y-2 rounded-xl border border-theme-border p-2.5">
+                      <span className="block text-xs font-mono text-color-text-main truncate" title={modelId}>
+                        {modelId}
+                      </span>
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                        <input
+                          type="number"
+                          min="0"
+                          step="any"
+                          inputMode="decimal"
+                          value={draft.input}
+                          onChange={(e) => {
+                            const nextInput = e.target.value;
+                            setPriceDrafts((prev) => {
+                              const current = prev[modelId] ?? emptyPriceDraft();
+                              return {
+                                ...prev,
+                                [modelId]: {
+                                  ...current,
+                                  input: nextInput,
+                                  cacheRead: current.cacheReadSameAsInput ? nextInput : current.cacheRead,
+                                },
+                              };
+                            });
+                          }}
+                          placeholder={t('upstreams.inputPrice')}
+                          aria-label={`${modelId} ${t('upstreams.inputPrice')}`}
+                          className="w-full px-3 py-2 bg-color-bg-card border border-theme-border rounded-xl text-xs font-mono text-color-text-main placeholder-color-text-muted/50 focus:outline-none focus:border-primary-red transition"
+                        />
+                        <input
+                          type="number"
+                          min="0"
+                          step="any"
+                          inputMode="decimal"
+                          value={cacheValue}
+                          disabled={draft.cacheReadSameAsInput}
+                          onChange={(e) => {
+                            const nextCache = e.target.value;
+                            setPriceDrafts((prev) => {
+                              const current = prev[modelId] ?? emptyPriceDraft();
+                              return {
+                                ...prev,
+                                [modelId]: { ...current, cacheRead: nextCache, cacheReadSameAsInput: false },
+                              };
+                            });
+                          }}
+                          placeholder={t('upstreams.cacheReadPrice')}
+                          aria-label={`${modelId} ${t('upstreams.cacheReadPrice')}`}
+                          className="w-full px-3 py-2 bg-color-bg-card border border-theme-border rounded-xl text-xs font-mono text-color-text-main placeholder-color-text-muted/50 focus:outline-none focus:border-primary-red transition disabled:opacity-60 disabled:cursor-not-allowed"
+                        />
+                        <input
+                          type="number"
+                          min="0"
+                          step="any"
+                          inputMode="decimal"
+                          value={draft.output}
+                          onChange={(e) => {
+                            const nextOutput = e.target.value;
+                            setPriceDrafts((prev) => {
+                              const current = prev[modelId] ?? emptyPriceDraft();
+                              return {
+                                ...prev,
+                                [modelId]: { ...current, output: nextOutput },
+                              };
+                            });
+                          }}
+                          placeholder={t('upstreams.outputPrice')}
+                          aria-label={`${modelId} ${t('upstreams.outputPrice')}`}
+                          className="w-full px-3 py-2 bg-color-bg-card border border-theme-border rounded-xl text-xs font-mono text-color-text-main placeholder-color-text-muted/50 focus:outline-none focus:border-primary-red transition"
+                        />
+                      </div>
+                      <label className="flex items-center gap-2 text-[11px] text-color-text-muted cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={draft.cacheReadSameAsInput}
+                          onChange={(e) => {
+                            const same = e.target.checked;
+                            setPriceDrafts((prev) => {
+                              const current = prev[modelId] ?? emptyPriceDraft();
+                              return {
+                                ...prev,
+                                [modelId]: {
+                                  ...current,
+                                  cacheReadSameAsInput: same,
+                                  cacheRead: same ? current.input : current.cacheRead,
+                                },
+                              };
+                            });
+                          }}
+                          className="accent-primary-red"
+                        />
+                        <span>{t('upstreams.cacheReadSameAsInput')}</span>
+                      </label>
+                    </div>
+                  );
+                })}
               </div>
             </div>
           )}

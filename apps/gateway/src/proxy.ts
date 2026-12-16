@@ -267,7 +267,9 @@ export async function proxyAndAuditRequest(
       customConfig?.model_prices,
       typeof modelName === 'string' ? modelName : ''
     );
-    const costUsd = price ? computeCostUsd(uncachedPromptTokens, usage.completionTokens, price) : 0;
+    const costUsd = price
+      ? computeCostUsd(uncachedPromptTokens, usage.cacheReadInputTokens, usage.completionTokens, price)
+      : 0;
 
     if (keyRecord.quota_type === 'usd') {
       if (costUsd > 0) {

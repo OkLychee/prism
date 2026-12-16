@@ -10,9 +10,10 @@ export interface ModelCatalog {
 
 /**
  * Read `available_models`, which is either a legacy JSON array of model name
- * strings or objects `{ id, input_usd_per_million, output_usd_per_million }`.
- * A model is priced only when both sides are present. Incomplete prices are
- * kept so the editor can round-trip a half-filled row.
+ * strings or objects `{ id, input_usd_per_million, cache_read_usd_per_million, output_usd_per_million }`.
+ * A model is priced when the cache-miss input price and the output price are both present.
+ * A missing cache-hit price is not stored here; billing falls back to the input price.
+ * Incomplete prices are kept so the editor can round-trip a half-filled row.
  */
 export function parseModelCatalog(raw: unknown): ModelCatalog {
   let parsed: unknown = raw;
@@ -42,10 +43,12 @@ export function parseModelCatalog(raw: unknown): ModelCatalog {
 
     const price: ModelPrice = {};
     const input = readStoredPrice(record.input_usd_per_million);
+    const cacheRead = readStoredPrice(record.cache_read_usd_per_million);
     const output = readStoredPrice(record.output_usd_per_million);
     if (input !== undefined) price.input_usd_per_million = input;
+    if (cacheRead !== undefined) price.cache_read_usd_per_million = cacheRead;
     if (output !== undefined) price.output_usd_per_million = output;
-    if (input !== undefined || output !== undefined) prices[id] = price;
+    if (input !== undefined || cacheRead !== undefined || output !== undefined) prices[id] = price;
   }
 
   return { ids, prices };
@@ -75,6 +78,7 @@ export function catalogFromInput(data: {
     const normalized = normalizePriceInput(incoming);
     if (
       normalized.input_usd_per_million !== undefined ||
+      normalized.cache_read_usd_per_million !== undefined ||
       normalized.output_usd_per_million !== undefined
     ) {
       prices[id] = normalized;
@@ -97,11 +101,18 @@ export function serializeModelCatalog(catalog: ModelCatalog): string {
   );
 }
 
-/** Both sides are required. A missing side is not a price of zero. */
+export interface BillableModelPrice {
+  input_usd_per_million: number;
+  output_usd_per_million: number;
+  /** Absent means cache reads are billed at `input_usd_per_million`. */
+  cache_read_usd_per_million?: number;
+}
+
+/** Input and output prices are required. A missing cache-hit price does not make the model unpriced. */
 export function getConfiguredModelPrice(
   prices: Record<string, ModelPrice> | undefined,
   modelName: string
-): Required<ModelPrice> | null {
+): BillableModelPrice | null {
   if (!modelName || !prices) return null;
   const price = prices[modelName];
   if (!price) return null;
@@ -111,27 +122,37 @@ export function getConfiguredModelPrice(
   ) {
     return null;
   }
-  return {
+  const billable: BillableModelPrice = {
     input_usd_per_million: price.input_usd_per_million,
     output_usd_per_million: price.output_usd_per_million,
   };
+  if (price.cache_read_usd_per_million !== undefined) {
+    billable.cache_read_usd_per_million = price.cache_read_usd_per_million;
+  }
+  return billable;
 }
 
 /**
  * Cost in USD for one request.
- * `uncachedPromptTokens` is the same quantity the token quota charges
- * (prompt tokens minus cache reads, after Anthropic/OpenAI normalization).
- * Cache-read tokens are not included. Rounded to 1e-8 USD so repeated adds stay stable.
+ * `uncachedPromptTokens` is prompt tokens minus cache reads, after Anthropic/OpenAI
+ * normalization, so Anthropic cache writes stay on the cache-miss input price.
+ * Cache reads use `cache_read_usd_per_million`, or the cache-miss input price when that field was not saved.
+ * Rounded to 1e-8 USD so repeated adds stay stable.
  */
 export function computeCostUsd(
   uncachedPromptTokens: number,
+  cacheReadTokens: number,
   completionTokens: number,
-  price: Required<ModelPrice>
+  price: BillableModelPrice
 ): number {
   const uncached = Number.isFinite(uncachedPromptTokens) ? Math.max(0, uncachedPromptTokens) : 0;
+  const cacheRead = Number.isFinite(cacheReadTokens) ? Math.max(0, cacheReadTokens) : 0;
   const completion = Number.isFinite(completionTokens) ? Math.max(0, completionTokens) : 0;
+  const cacheReadPrice = price.cache_read_usd_per_million ?? price.input_usd_per_million;
   const cost =
-    (uncached * price.input_usd_per_million + completion * price.output_usd_per_million) /
+    (uncached * price.input_usd_per_million +
+      cacheRead * cacheReadPrice +
+      completion * price.output_usd_per_million) /
     TOKENS_PER_MILLION;
   if (!Number.isFinite(cost) || cost <= 0) return 0;
   return Math.round(cost * 1e8) / 1e8;
@@ -157,6 +178,12 @@ function normalizePriceInput(price: ModelPrice): ModelPrice {
     normalized.input_usd_per_million = requireNonNegativePrice(
       price.input_usd_per_million,
       'input_usd_per_million'
+    );
+  }
+  if (price.cache_read_usd_per_million !== undefined && price.cache_read_usd_per_million !== null) {
+    normalized.cache_read_usd_per_million = requireNonNegativePrice(
+      price.cache_read_usd_per_million,
+      'cache_read_usd_per_million'
     );
   }
   if (price.output_usd_per_million !== undefined && price.output_usd_per_million !== null) {

@@ -1,7 +1,12 @@
-/** USD per 1,000,000 tokens. A model is billable only when both sides are set. */
+/**
+ * USD per 1,000,000 tokens.
+ * A model is billable when the cache-miss input price and the output price are set.
+ * `cache_read_usd_per_million` is optional; when it is absent, cache reads use the cache-miss input price.
+ */
 export interface ModelPrice {
   input_usd_per_million?: number;
   output_usd_per_million?: number;
+  cache_read_usd_per_million?: number;
 }
 
 export interface UpstreamConfig {

@@ -128,9 +128,12 @@ export const UpstreamsPage: React.FC = () => {
                       .map(([id, price]) => {
                         const input = price.input_usd_per_million;
                         const output = price.output_usd_per_million;
+                        const cacheRead = price.cache_read_usd_per_million;
                         const inputText = input === undefined ? '—' : `$${input}`;
                         const outputText = output === undefined ? '—' : `$${output}`;
-                        return `${id} ${inputText}/${outputText}`;
+                        const cacheText =
+                          cacheRead === undefined || cacheRead === input ? '' : ` / cache $${cacheRead}`;
+                        return `${id} ${inputText}${cacheText}/${outputText}`;
                       })
                       .join(', ')}
                   </div>
