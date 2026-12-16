@@ -157,7 +157,7 @@ pnpm --filter @oklychee/prism-gateway deploy
 
 ## 📌 TODO / Roadmap
 
-- [ ] Limit Candidate Key Usage by Spending Amount (USD Cost Limit)
+- [x] Limit Candidate Key Usage by Spending Amount (USD Cost Limit)
 - [ ] Multi-Interviewer Account & Role-Based Access Support
 - [ ] Interview Problem Bank & Preset Challenges Management
 - [ ] AI-Assisted Candidate Evaluation & Rating System

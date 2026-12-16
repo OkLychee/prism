@@ -3,6 +3,7 @@ import { GatewayContext } from '../types';
 import { KeyService } from '../services/key.service';
 import { proxyAndAuditRequest } from '../proxy';
 import { getDb } from '../db';
+import { formatProtocolError } from '../protocol-error';
 
 export function createProtocolRouter(protocol: 'openai' | 'anthropic') {
   const router = new Hono<GatewayContext>();
@@ -115,28 +116,5 @@ export function createProtocolRouter(protocol: 'openai' | 'anthropic') {
 }
 
 function formatErrorResponse(protocol: 'openai' | 'anthropic', status: number, message: string): Response {
-  const headers = { 'Content-Type': 'application/json' };
-  if (protocol === 'openai') {
-    return new Response(
-      JSON.stringify({
-        error: {
-          message,
-          type: status === 429 ? 'quota_exceeded' : 'invalid_request_error',
-          code: status,
-        },
-      }),
-      { status, headers }
-    );
-  } else {
-    return new Response(
-      JSON.stringify({
-        type: 'error',
-        error: {
-          type: status === 429 ? 'rate_limit_error' : 'authentication_error',
-          message,
-        },
-      }),
-      { status, headers }
-    );
-  }
+  return formatProtocolError(protocol, status, message);
 }

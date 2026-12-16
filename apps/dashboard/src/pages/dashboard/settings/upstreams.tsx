@@ -121,6 +121,23 @@ export const UpstreamsPage: React.FC = () => {
                 <div className="text-xs text-color-text-muted font-mono truncate">
                   Models: {Array.isArray(item.available_models) ? item.available_models.join(', ') : ''}
                 </div>
+                {item.model_prices && Object.keys(item.model_prices).length > 0 && (
+                  <div className="text-xs text-color-text-muted font-mono truncate" title={t('upstreams.modelPrices')}>
+                    {t('upstreams.priceLine')}:{' '}
+                    {Object.entries(item.model_prices)
+                      .map(([id, price]) => {
+                        const input = price.input_usd_per_million;
+                        const output = price.output_usd_per_million;
+                        const cacheRead = price.cache_read_usd_per_million;
+                        const inputText = input === undefined ? '—' : `$${input}`;
+                        const outputText = output === undefined ? '—' : `$${output}`;
+                        const cacheText =
+                          cacheRead === undefined || cacheRead === input ? '' : ` / cache $${cacheRead}`;
+                        return `${id} ${inputText}${cacheText}/${outputText}`;
+                      })
+                      .join(', ')}
+                  </div>
+                )}
               </div>
             ))}
           </div>

@@ -1,5 +1,5 @@
 import { eq, sql, desc } from 'drizzle-orm';
-import type { InterviewKey } from '@oklychee/prism-shared';
+import { DEFAULT_TOKEN_QUOTA_LIMIT, DEFAULT_USD_QUOTA_LIMIT, type InterviewKey } from '@oklychee/prism-shared';
 import { Database } from '../db';
 import { interviewKeys } from '../db/schema';
 
@@ -56,7 +56,15 @@ export class KeyService {
 
     const candidateName = data.candidate_name || 'Anonymous Candidate';
     const quotaType = data.quota_type || 'tokens';
-    const quotaLimit = Number(data.quota_limit) || 1000000;
+    if (quotaType !== 'tokens' && quotaType !== 'usd') {
+      throw new Error('quota_type must be "tokens" or "usd"');
+    }
+    const requestedLimit = Number(data.quota_limit);
+    const quotaLimit = Number.isFinite(requestedLimit) && requestedLimit > 0
+      ? requestedLimit
+      : quotaType === 'usd'
+        ? DEFAULT_USD_QUOTA_LIMIT
+        : DEFAULT_TOKEN_QUOTA_LIMIT;
     const allowedModels = JSON.stringify(data.allowed_models || []);
     const expiresAt = data.expires_at || Date.now() + 7 * 24 * 60 * 60 * 1000;
     const timezone = data.timezone || 'UTC';
@@ -130,9 +138,20 @@ export class KeyService {
       timezone?: string;
     }
   ) {
+    if (data.quota_type !== undefined) {
+      if (data.quota_type !== 'tokens' && data.quota_type !== 'usd') {
+        throw new Error('quota_type must be "tokens" or "usd"');
+      }
+      const existing = await this.getKeyById(id);
+      if (!existing) throw new Error('Interview key not found');
+      // quota_used is a single counter. Switching units would add tokens and dollars together.
+      if (data.quota_type !== existing.quota_type) {
+        throw new Error('Quota type cannot be changed after a key is created');
+      }
+    }
+
     const updatePayload: Record<string, any> = {};
     if (data.candidate_name !== undefined) updatePayload.candidate_name = data.candidate_name;
-    if (data.quota_type !== undefined) updatePayload.quota_type = data.quota_type;
     if (data.quota_limit !== undefined) updatePayload.quota_limit = Number(data.quota_limit);
     if (data.allowed_models !== undefined) updatePayload.allowed_models = JSON.stringify(data.allowed_models);
     if (data.expires_at !== undefined) updatePayload.expires_at = Number(data.expires_at);

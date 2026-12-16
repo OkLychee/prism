@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { ChevronDown, ChevronRight, User, Bot, Clock, Coins, Code, Loader2, Download } from 'lucide-react';
 import type { RequestLog } from '@oklychee/prism-shared';
 import { api } from '../api';
+import { formatQuotaAmount } from '../utils/quota';
 
 interface Props {
   logs: RequestLog[];
@@ -192,6 +193,11 @@ export const CandidateTimeline: React.FC<Props> = ({
                             <div className="flex items-center space-x-1" title={`Uncached Input (${Math.max(0, log.prompt_tokens - cacheRead).toLocaleString()}) + Completion (${log.completion_tokens.toLocaleString()}) = Charged Quota (Total: ${totalTokens.toLocaleString()})`}>
                               <Coins className="w-3.5 h-3.5 text-amber-500/80" />
                               <span>{chargedTokens.toLocaleString()} tokens</span>
+                              {log.cost_usd > 0 && (
+                                <span className="text-amber-500/90" title={t('timeline.cost')}>
+                                  {formatQuotaAmount(log.cost_usd, 'usd')}
+                                </span>
+                              )}
                             </div>
                             {Boolean(cacheRead) && (
                               <>

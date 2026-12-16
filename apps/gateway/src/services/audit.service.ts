@@ -139,6 +139,7 @@ export class AuditLogService {
       completionTokens: number;
       cacheReadInputTokens?: number;
       cacheCreationInputTokens?: number;
+      costUsd?: number;
       durationMs: number;
       candidateName?: string;
       debugTrace?: any;
@@ -204,6 +205,7 @@ export class AuditLogService {
           completion_tokens: data.completionTokens,
           cache_read_input_tokens: data.cacheReadInputTokens || 0,
           cache_creation_input_tokens: data.cacheCreationInputTokens || 0,
+          cost_usd: data.costUsd || 0,
           duration_ms: data.durationMs,
           created_at: createdAt,
           full_payload: data.bodyJson,
@@ -244,7 +246,7 @@ export class AuditLogService {
       completion_tokens: data.completionTokens,
       cache_read_input_tokens: data.cacheReadInputTokens || 0,
       cache_creation_input_tokens: data.cacheCreationInputTokens || 0,
-      cost_usd: 0,
+      cost_usd: data.costUsd || 0,
       duration_ms: data.durationMs,
       created_at: createdAt,
     });

@@ -7,6 +7,7 @@ import { api } from '../api';
 import { Badge, Button, ProgressBar } from './ui';
 import { CandidateKeyEditModal } from './CandidateKeyEditModal';
 import { formatTimestamp } from '../utils/date';
+import { formatQuotaAmount } from '../utils/quota';
 import { generateMarkdownInvitation } from '../utils/invitation';
 
 interface Props {
@@ -140,10 +141,10 @@ export const CandidateKeyList: React.FC<Props> = ({ keys, upstreams = [], onRefr
                       {k.key_hash ? `${k.key_hash.substring(0, 16)}...` : '-'}
                     </td>
                     <td className="py-3.5 px-4">
-                      <div className="space-y-1 w-36">
-                        <div className="flex justify-between text-[11px] font-mono">
-                          <span>{k.quota_used.toLocaleString()}</span>
-                          <span className="text-color-text-muted">/ {k.quota_limit.toLocaleString()}</span>
+                      <div className="space-y-1 w-44">
+                        <div className="flex justify-between text-[11px] font-mono gap-2">
+                          <span>{formatQuotaAmount(k.quota_used, k.quota_type)}</span>
+                          <span className="text-color-text-muted">/ {formatQuotaAmount(k.quota_limit, k.quota_type)}</span>
                         </div>
                         <ProgressBar value={quotaPercent} />
                       </div>

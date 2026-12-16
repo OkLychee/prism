@@ -9,7 +9,11 @@ export const upstreamConfigs = sqliteTable('upstream_configs', {
   api_protocol: text('api_protocol').notNull().default('openai'), // 'openai' | 'anthropic'
   base_url: text('base_url').notNull(),
   api_key: text('api_key').notNull(),
-  available_models: text('available_models').notNull().default('[]'), // JSON Array
+  // JSON array of model name strings, or objects
+  // { id, input_usd_per_million, cache_read_usd_per_million, output_usd_per_million }
+  // (USD per 1M tokens). cache_read is optional and falls back to the input price.
+  // Legacy string arrays stay valid and are treated as unpriced models.
+  available_models: text('available_models').notNull().default('[]'),
   created_at: integer('created_at').notNull(),
 });
 

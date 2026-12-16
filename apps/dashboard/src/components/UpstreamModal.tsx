@@ -1,12 +1,73 @@
 import React, { useState, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { X, Layers, Key, Link as LinkIcon, Server, ShieldCheck, ShieldAlert, Trash2 } from 'lucide-react';
-import type { UpstreamConfig } from '@oklychee/prism-shared';
+import type { ModelPrice, UpstreamConfig } from '@oklychee/prism-shared';
 import { Badge } from './ui';
 
 const CUSTOM_AIG_PREFIX = 'custom-';
 const CUSTOM_AIG_OPTION = '__custom__';
 const CUSTOM_AIG_NAME_PATTERN = /^[a-z0-9_-]+$/;
+
+type PriceDraft = {
+  input: string;
+  output: string;
+  cacheRead: string;
+  cacheReadSameAsInput: boolean;
+};
+
+function emptyPriceDraft(): PriceDraft {
+  return { input: '', output: '', cacheRead: '', cacheReadSameAsInput: true };
+}
+
+function splitModelIds(value: string): string[] {
+  const ids: string[] = [];
+  for (const part of value.split(',')) {
+    const id = part.trim();
+    if (id && !ids.includes(id)) ids.push(id);
+  }
+  return ids;
+}
+
+function pricesFromConfig(config: UpstreamConfig | null | undefined): Record<string, PriceDraft> {
+  const drafts: Record<string, PriceDraft> = {};
+  const prices = config?.model_prices || {};
+  for (const id of config?.available_models || []) {
+    const price = prices[id];
+    if (!price) continue;
+    const input = price.input_usd_per_million === undefined ? '' : String(price.input_usd_per_million);
+    const cacheRead = price.cache_read_usd_per_million;
+    const same = cacheRead === undefined || cacheRead === price.input_usd_per_million;
+    drafts[id] = {
+      input,
+      output: price.output_usd_per_million === undefined ? '' : String(price.output_usd_per_million),
+      cacheRead: same ? input : String(cacheRead),
+      cacheReadSameAsInput: same,
+    };
+  }
+  return drafts;
+}
+
+function draftToPrices(ids: string[], drafts: Record<string, PriceDraft>): Record<string, ModelPrice> {
+  const prices: Record<string, ModelPrice> = {};
+  for (const id of ids) {
+    const draft = drafts[id];
+    if (!draft) continue;
+    const price: ModelPrice = {};
+    if (draft.input.trim() !== '') price.input_usd_per_million = Number(draft.input);
+    if (draft.output.trim() !== '') price.output_usd_per_million = Number(draft.output);
+    if (!draft.cacheReadSameAsInput && draft.cacheRead.trim() !== '') {
+      price.cache_read_usd_per_million = Number(draft.cacheRead);
+    }
+    if (
+      price.input_usd_per_million !== undefined ||
+      price.cache_read_usd_per_million !== undefined ||
+      price.output_usd_per_million !== undefined
+    ) {
+      prices[id] = price;
+    }
+  }
+  return prices;
+}
 
 interface Props {
   isOpen: boolean;
@@ -31,6 +92,8 @@ export const UpstreamModal: React.FC<Props> = ({
   const [baseUrl, setBaseUrl] = useState('');
   const [apiKey, setApiKey] = useState('');
   const [availableModelsStr, setAvailableModelsStr] = useState('');
+  const [priceDrafts, setPriceDrafts] = useState<Record<string, PriceDraft>>({});
+  const [errorMsg, setErrorMsg] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   // Security State: Track whether existing config has an API Key configured
@@ -57,6 +120,8 @@ export const UpstreamModal: React.FC<Props> = ({
           ? editingConfig.available_models.join(', ')
           : ''
       );
+      setPriceDrafts(pricesFromConfig(editingConfig));
+      setErrorMsg('');
     } else {
       setName('');
       setProviderType('cf_ai_gateway');
@@ -67,8 +132,26 @@ export const UpstreamModal: React.FC<Props> = ({
       setApiKey('');
       setIsApiKeyConfigured(false);
       setAvailableModelsStr('gpt-4o, gpt-4o-mini');
+      setPriceDrafts({});
+      setErrorMsg('');
     }
   }, [editingConfig, isOpen]);
+
+  const applyModelList = (next: string, resetPrices: boolean) => {
+    setAvailableModelsStr(next);
+    if (resetPrices) {
+      setPriceDrafts({});
+      return;
+    }
+    const ids = new Set(splitModelIds(next));
+    setPriceDrafts((prev) => {
+      const kept: Record<string, PriceDraft> = {};
+      for (const id of ids) {
+        if (prev[id]) kept[id] = prev[id];
+      }
+      return kept;
+    });
+  };
 
   if (!isOpen) return null;
 
@@ -83,42 +166,42 @@ export const UpstreamModal: React.FC<Props> = ({
       setCfAigProvider('openai');
       setApiProtocol('openai');
       setBaseUrl('');
-      setAvailableModelsStr('@cf/meta/llama-3.1-8b-instruct, @cf/qwen/qwen1.5-7b-chat');
+      applyModelList('@cf/meta/llama-3.1-8b-instruct, @cf/qwen/qwen1.5-7b-chat', true);
     } else if (preset === 'openai') {
       setName('OpenAI (CF AI Gateway)');
       setProviderType('cf_ai_gateway');
       setCfAigProvider('openai');
       setApiProtocol('openai');
       setBaseUrl('');
-      setAvailableModelsStr('gpt-4o, gpt-4o-mini, o3-mini');
+      applyModelList('gpt-4o, gpt-4o-mini, o3-mini', true);
     } else if (preset === 'anthropic') {
       setName('Anthropic (CF AI Gateway)');
       setProviderType('cf_ai_gateway');
       setCfAigProvider('anthropic');
       setApiProtocol('openai');
       setBaseUrl('');
-      setAvailableModelsStr('claude-3-5-sonnet-20241022, claude-3-7-sonnet-20250219');
+      applyModelList('claude-3-5-sonnet-20241022, claude-3-7-sonnet-20250219', true);
     } else if (preset === 'google') {
       setName('Google AI Studio (CF AI Gateway)');
       setProviderType('cf_ai_gateway');
       setCfAigProvider('google-ai-studio');
       setApiProtocol('openai');
       setBaseUrl('');
-      setAvailableModelsStr('gemini-2.0-flash, gemini-1.5-pro');
+      applyModelList('gemini-2.0-flash, gemini-1.5-pro', true);
     } else if (preset === 'grok') {
       setName('xAI / Grok (CF AI Gateway)');
       setProviderType('cf_ai_gateway');
       setCfAigProvider('grok');
       setApiProtocol('openai');
       setBaseUrl('');
-      setAvailableModelsStr('grok-2, grok-beta');
+      applyModelList('grok-2, grok-beta', true);
     } else if (preset === 'openrouter') {
       setName('OpenRouter (BYOK)');
       setProviderType('cf_ai_gateway');
       setCfAigProvider('openrouter');
       setApiProtocol('openai');
       setBaseUrl('');
-      setAvailableModelsStr('google/gemini-2.0-flash-lite-preview-02-05:free, meta-llama/llama-3.3-70b-instruct:free, deepseek/deepseek-r1:free, google/gemma-2-9b-it:free');
+      applyModelList('google/gemini-2.0-flash-lite-preview-02-05:free, meta-llama/llama-3.3-70b-instruct:free, deepseek/deepseek-r1:free, google/gemma-2-9b-it:free', true);
     }
   };
 
@@ -133,11 +216,9 @@ export const UpstreamModal: React.FC<Props> = ({
     if (isCustomAig && !isCustomAigNameValid) return;
 
     setIsSubmitting(true);
+    setErrorMsg('');
     try {
-      const modelsArray = availableModelsStr
-        .split(',')
-        .map((m) => m.trim())
-        .filter(Boolean);
+      const modelsArray = splitModelIds(availableModelsStr);
 
       const payload: Partial<UpstreamConfig> = {
         id: editingConfig?.id,
@@ -147,6 +228,7 @@ export const UpstreamModal: React.FC<Props> = ({
         api_protocol: showApiProtocol ? apiProtocol : 'openai',
         base_url: providerType === 'custom' ? baseUrl : '',
         available_models: modelsArray,
+        model_prices: draftToPrices(modelsArray, priceDrafts),
       };
 
       if (providerType === 'cf_workers_ai') {
@@ -164,6 +246,7 @@ export const UpstreamModal: React.FC<Props> = ({
       onClose();
     } catch (err) {
       console.error(err);
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to save upstream');
     } finally {
       setIsSubmitting(false);
     }
@@ -171,7 +254,7 @@ export const UpstreamModal: React.FC<Props> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm">
-      <div className="bg-color-bg-sidebar w-full max-w-lg p-6 rounded-2xl border border-theme-border shadow-2xl relative space-y-6 animate-in fade-in zoom-in-95 duration-200">
+      <div className="bg-color-bg-sidebar w-full max-w-xl max-h-[90vh] overflow-y-auto p-6 rounded-2xl border border-theme-border shadow-2xl relative space-y-6 animate-in fade-in zoom-in-95 duration-200">
         {/* Header */}
         <div className="flex items-center justify-between border-b border-theme-border pb-4">
           <div className="flex items-center space-x-3">
@@ -191,6 +274,12 @@ export const UpstreamModal: React.FC<Props> = ({
         </div>
 
         {/* Form Body */}
+        {errorMsg && (
+          <div className="p-3 rounded-xl bg-primary-red/10 border border-primary-red/30 text-primary-red text-xs font-medium">
+            {errorMsg}
+          </div>
+        )}
+
         <form onSubmit={handleSubmit} className="space-y-4">
           {/* Quick Preset Selector Buttons */}
           {!editingConfig && (
@@ -412,11 +501,120 @@ export const UpstreamModal: React.FC<Props> = ({
             <input
               type="text"
               value={availableModelsStr}
-              onChange={(e) => setAvailableModelsStr(e.target.value)}
+              onChange={(e) => applyModelList(e.target.value, false)}
               placeholder="gpt-4o, gpt-4o-mini, claude-3-5-sonnet-20241022"
               className="w-full px-3.5 py-2 bg-color-bg-card border border-theme-border rounded-xl text-xs font-mono text-color-text-main placeholder-color-text-muted/50 focus:outline-none focus:border-primary-red transition"
             />
           </div>
+
+          {splitModelIds(availableModelsStr).length > 0 && (
+            <div className="space-y-1.5">
+              <label className="text-xs font-medium text-color-text-muted">{t('upstreams.modelPrices')}</label>
+              <p className="text-[11px] text-color-text-muted/75">{t('upstreams.priceHint')}</p>
+              <div className="space-y-2 max-h-72 overflow-y-auto custom-scrollbar pr-1">
+                {splitModelIds(availableModelsStr).map((modelId) => {
+                  const draft = priceDrafts[modelId] ?? emptyPriceDraft();
+                  const cacheValue = draft.cacheReadSameAsInput ? draft.input : draft.cacheRead;
+                  return (
+                    <div key={modelId} className="space-y-2 rounded-xl border border-theme-border p-2.5">
+                      <span className="block text-xs font-mono text-color-text-main truncate" title={modelId}>
+                        {modelId}
+                      </span>
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                        <input
+                          type="number"
+                          min="0"
+                          step="any"
+                          inputMode="decimal"
+                          value={draft.input}
+                          onChange={(e) => {
+                            const nextInput = e.target.value;
+                            setPriceDrafts((prev) => {
+                              const current = prev[modelId] ?? emptyPriceDraft();
+                              return {
+                                ...prev,
+                                [modelId]: {
+                                  ...current,
+                                  input: nextInput,
+                                  cacheRead: current.cacheReadSameAsInput ? nextInput : current.cacheRead,
+                                },
+                              };
+                            });
+                          }}
+                          placeholder={t('upstreams.inputPrice')}
+                          aria-label={`${modelId} ${t('upstreams.inputPrice')}`}
+                          className="w-full px-3 py-2 bg-color-bg-card border border-theme-border rounded-xl text-xs font-mono text-color-text-main placeholder-color-text-muted/50 focus:outline-none focus:border-primary-red transition"
+                        />
+                        <input
+                          type="number"
+                          min="0"
+                          step="any"
+                          inputMode="decimal"
+                          value={cacheValue}
+                          disabled={draft.cacheReadSameAsInput}
+                          onChange={(e) => {
+                            const nextCache = e.target.value;
+                            setPriceDrafts((prev) => {
+                              const current = prev[modelId] ?? emptyPriceDraft();
+                              return {
+                                ...prev,
+                                [modelId]: { ...current, cacheRead: nextCache, cacheReadSameAsInput: false },
+                              };
+                            });
+                          }}
+                          placeholder={t('upstreams.cacheReadPrice')}
+                          aria-label={`${modelId} ${t('upstreams.cacheReadPrice')}`}
+                          className="w-full px-3 py-2 bg-color-bg-card border border-theme-border rounded-xl text-xs font-mono text-color-text-main placeholder-color-text-muted/50 focus:outline-none focus:border-primary-red transition disabled:opacity-60 disabled:cursor-not-allowed"
+                        />
+                        <input
+                          type="number"
+                          min="0"
+                          step="any"
+                          inputMode="decimal"
+                          value={draft.output}
+                          onChange={(e) => {
+                            const nextOutput = e.target.value;
+                            setPriceDrafts((prev) => {
+                              const current = prev[modelId] ?? emptyPriceDraft();
+                              return {
+                                ...prev,
+                                [modelId]: { ...current, output: nextOutput },
+                              };
+                            });
+                          }}
+                          placeholder={t('upstreams.outputPrice')}
+                          aria-label={`${modelId} ${t('upstreams.outputPrice')}`}
+                          className="w-full px-3 py-2 bg-color-bg-card border border-theme-border rounded-xl text-xs font-mono text-color-text-main placeholder-color-text-muted/50 focus:outline-none focus:border-primary-red transition"
+                        />
+                      </div>
+                      <label className="flex items-center gap-2 text-[11px] text-color-text-muted cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={draft.cacheReadSameAsInput}
+                          onChange={(e) => {
+                            const same = e.target.checked;
+                            setPriceDrafts((prev) => {
+                              const current = prev[modelId] ?? emptyPriceDraft();
+                              return {
+                                ...prev,
+                                [modelId]: {
+                                  ...current,
+                                  cacheReadSameAsInput: same,
+                                  cacheRead: same ? current.input : current.cacheRead,
+                                },
+                              };
+                            });
+                          }}
+                          className="accent-primary-red"
+                        />
+                        <span>{t('upstreams.cacheReadSameAsInput')}</span>
+                      </label>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           {/* Actions */}
           <div className="flex items-center justify-end space-x-3 pt-4 border-t border-theme-border">

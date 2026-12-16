@@ -1,8 +1,9 @@
-import { eq, like, desc, sql } from 'drizzle-orm';
-import type { UpstreamConfig } from '@oklychee/prism-shared';
+import { eq, like, desc } from 'drizzle-orm';
+import type { ModelPrice, UpstreamConfig } from '@oklychee/prism-shared';
 import { Database } from '../db';
 import { upstreamConfigs } from '../db/schema';
 import { CUSTOM_AIG_PROVIDER_PATTERN, isCustomAigProvider } from '../providers/custom';
+import { catalogFromInput, parseModelCatalog, serializeModelCatalog } from '../pricing';
 
 function resolveCfAigProvider(providerType: string, raw?: string): string {
   const cfAigProvider = (raw || 'openai').trim();
@@ -25,8 +26,13 @@ type UpstreamInput = {
   api_protocol?: string;
   base_url?: string;
   api_key?: string;
-  available_models?: string[];
+  available_models?: unknown;
+  model_prices?: Record<string, ModelPrice | null> | null;
 };
+
+function readModelCatalog(raw: string | null | undefined) {
+  return parseModelCatalog(raw || '[]');
+}
 
 function normalizeUpstreamInput(data: UpstreamInput) {
   const providerType = data.provider_type || 'cf_ai_gateway';
@@ -58,7 +64,7 @@ function normalizeUpstreamInput(data: UpstreamInput) {
     api_protocol: apiProtocol,
     base_url: baseUrl,
     api_key: apiKey,
-    available_models: JSON.stringify(data.available_models || []),
+    available_models: serializeModelCatalog(catalogFromInput(data)),
   };
 }
 
@@ -81,18 +87,22 @@ export class UpstreamService {
       .from(upstreamConfigs)
       .orderBy(desc(upstreamConfigs.created_at));
 
-    return results.map((r) => ({
-      id: r.id,
-      name: r.name,
-      provider_type: r.provider_type as UpstreamConfig['provider_type'],
-      cf_aig_provider: r.cf_aig_provider || undefined,
-      api_protocol: (r.api_protocol || 'openai') as UpstreamConfig['api_protocol'],
-      base_url: r.base_url,
-      api_key: '', // Never leak raw API key
-      api_key_configured: Boolean(r.api_key && r.api_key.trim().length > 0),
-      available_models: JSON.parse(r.available_models || '[]'),
-      created_at: r.created_at,
-    }));
+    return results.map((r) => {
+      const catalog = readModelCatalog(r.available_models);
+      return {
+        id: r.id,
+        name: r.name,
+        provider_type: r.provider_type as UpstreamConfig['provider_type'],
+        cf_aig_provider: r.cf_aig_provider || undefined,
+        api_protocol: (r.api_protocol || 'openai') as UpstreamConfig['api_protocol'],
+        base_url: r.base_url,
+        api_key: '', // Never leak raw API key
+        api_key_configured: Boolean(r.api_key && r.api_key.trim().length > 0),
+        available_models: catalog.ids,
+        model_prices: catalog.prices,
+        created_at: r.created_at,
+      };
+    });
   }
 
   async createUpstream(data: UpstreamInput) {
@@ -109,12 +119,17 @@ export class UpstreamService {
       created_at: createdAt,
     });
 
+    const catalog = parseModelCatalog(fields.available_models);
     return {
       id,
       name,
-      ...fields,
+      provider_type: fields.provider_type,
+      cf_aig_provider: fields.cf_aig_provider,
+      api_protocol: fields.api_protocol,
+      base_url: fields.base_url,
       api_key: fields.api_key ? '******' : '',
-      available_models: data.available_models || [],
+      available_models: catalog.ids,
+      model_prices: catalog.prices,
       created_at: createdAt,
     };
   }
@@ -148,10 +163,12 @@ export class UpstreamService {
       .limit(1);
 
     if (!config) return null;
+    const catalog = readModelCatalog(config.available_models);
     return {
       ...config,
       api_protocol: config.api_protocol || 'openai',
-      available_models: JSON.parse(config.available_models || '[]'),
+      available_models: catalog.ids,
+      model_prices: catalog.prices,
     };
   }
 
@@ -169,10 +186,12 @@ export class UpstreamService {
 
     if (!config) return null;
 
+    const catalog = readModelCatalog(config.available_models);
     return {
       ...config,
       api_protocol: config.api_protocol || 'openai',
-      available_models: JSON.parse(config.available_models || '[]'),
+      available_models: catalog.ids,
+      model_prices: catalog.prices,
     };
   }
 }

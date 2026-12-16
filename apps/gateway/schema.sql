@@ -7,7 +7,7 @@ CREATE TABLE IF NOT EXISTS upstream_configs (
     api_protocol TEXT NOT NULL DEFAULT 'openai', -- 'openai' | 'anthropic'
     base_url TEXT NOT NULL,
     api_key TEXT NOT NULL,
-    available_models TEXT NOT NULL DEFAULT '[]', -- JSON Array
+    available_models TEXT NOT NULL DEFAULT '[]', -- JSON array of model names, or {id, input_usd_per_million, cache_read_usd_per_million, output_usd_per_million}
     created_at INTEGER NOT NULL
 );
 

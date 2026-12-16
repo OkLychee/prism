@@ -72,7 +72,6 @@ export const CandidateKeyEditModal: React.FC<CandidateKeyEditModalProps> = ({
       const expiresAt = datetimeStringToTimestamp(expirationDt);
       await api.updateKey(keyItem.id, {
         candidate_name: candidateName.trim(),
-        quota_type: quotaType,
         quota_limit: quotaLimit,
         allowed_models: selectedModels,
         expires_at: expiresAt,
@@ -142,33 +141,33 @@ export const CandidateKeyEditModal: React.FC<CandidateKeyEditModalProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <button
                   type="button"
-                  onClick={() => {
-                    setQuotaType('tokens');
-                    setQuotaLimit(1000000);
-                  }}
-                  className={`px-4 py-2.5 rounded-xl border text-xs font-medium transition cursor-pointer ${
+                  disabled={quotaType !== 'tokens'}
+                  title={quotaType !== 'tokens' ? t('keyGenerator.quotaTypeLocked') : undefined}
+                  className={`px-4 py-2.5 rounded-xl border text-xs font-medium transition ${
                     quotaType === 'tokens'
-                      ? 'bg-primary-red-muted border-primary-red text-primary-red'
-                      : 'bg-color-bg-card border-theme-border text-color-text-muted hover:border-color-text-muted'
+                      ? 'bg-primary-red-muted border-primary-red text-primary-red cursor-default'
+                      : 'bg-color-bg-card/50 border-theme-border/50 text-color-text-muted/40 cursor-not-allowed'
                   }`}
                 >
                   {t('keyGenerator.quotaTokens')}
                 </button>
-                {/* USD Button (Disabled - Coming soon) */}
                 <button
                   type="button"
-                  disabled
-                  title={t('keyGenerator.comingSoon')}
-                  className="px-4 py-2.5 rounded-xl border text-xs font-medium bg-color-bg-card/50 border-theme-border/50 text-color-text-muted/40 cursor-not-allowed relative group"
+                  disabled={quotaType !== 'usd'}
+                  title={quotaType !== 'usd' ? t('keyGenerator.quotaTypeLocked') : undefined}
+                  className={`px-4 py-2.5 rounded-xl border text-xs font-medium transition ${
+                    quotaType === 'usd'
+                      ? 'bg-primary-red-muted border-primary-red text-primary-red cursor-default'
+                      : 'bg-color-bg-card/50 border-theme-border/50 text-color-text-muted/40 cursor-not-allowed'
+                  }`}
                 >
-                  <span>{t('keyGenerator.quotaUSD')}</span>
-                  <span className="ml-1 text-[10px] text-color-text-muted/60">
-                    ({t('keyGenerator.comingSoon')})
-                  </span>
+                  {t('keyGenerator.quotaUSD')}
                 </button>
                 <div className="relative">
                   <input
                     type="number"
+                    min="0"
+                    step={quotaType === 'usd' ? 'any' : '1'}
                     value={quotaLimit}
                     onChange={(e) => setQuotaLimit(Number(e.target.value))}
                     className="w-full px-4 py-2.5 bg-color-bg-card border border-theme-border rounded-xl text-color-text-main text-xs focus:outline-none focus:border-primary-red transition font-mono pr-14"
@@ -178,6 +177,9 @@ export const CandidateKeyEditModal: React.FC<CandidateKeyEditModalProps> = ({
                   </span>
                 </div>
               </div>
+              <p className="text-[11px] text-color-text-muted/75">
+                {t('keyGenerator.quotaTypeLocked')}
+              </p>
             </div>
           </div>
 
