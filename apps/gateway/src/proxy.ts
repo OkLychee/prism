@@ -12,6 +12,12 @@ import {
 } from './adapter';
 import { computeCostUsd, getConfiguredModelPrice } from './pricing';
 import { unpricedModelError } from './protocol-error';
+import {
+  isWorkersAiEventStream,
+  readWorkersAiEventStream,
+  usageFromWorkersAiResult,
+  workersAiRunInputs,
+} from './workers-ai-usage';
 
 export async function proxyAndAuditRequest(
   request: Request,
@@ -28,6 +34,9 @@ export async function proxyAndAuditRequest(
   const startTime = Date.now();
   const modelName = bodyJson.model;
   let upstreamApiKey = '';
+  // Assigned before the HTTP upstream path charges a request. Workers AI returns
+  // before that assignment, so its logs stay free of an empty debug trace.
+  let debugTrace: any;
 
   const db = getDb(env.DB);
   const upstreamService = new UpstreamService(db);
@@ -90,13 +99,66 @@ export async function proxyAndAuditRequest(
 
   const effectiveUpstreamPath = isAnthropicToOpenAi ? '/v1/chat/completions' : upstreamPath;
 
+  // Same token basis as every upstream: uncached prompt (cache reads excluded) + completion.
+  // USD keys add computeCostUsd, which bills cache reads at the cache-hit input price.
+  // Defined here so the Workers AI branch can charge before it returns.
+  const chargeAndRecord = async (usage: {
+    promptTokens: number;
+    completionTokens: number;
+    cacheReadInputTokens: number;
+    cacheCreationInputTokens: number;
+    responseContent: string;
+    durationMs: number;
+  }) => {
+    const uncachedPromptTokens = Math.max(0, usage.promptTokens - usage.cacheReadInputTokens);
+    const quotaDeductionTokens = uncachedPromptTokens + usage.completionTokens;
+    const price = getConfiguredModelPrice(
+      customConfig?.model_prices,
+      typeof modelName === 'string' ? modelName : ''
+    );
+    const costUsd = price
+      ? computeCostUsd(uncachedPromptTokens, usage.cacheReadInputTokens, usage.completionTokens, price)
+      : 0;
+
+    if (keyRecord.quota_type === 'usd') {
+      if (costUsd > 0) {
+        await keyService.addQuotaUsed(keyRecord.id, costUsd);
+      }
+    } else if (quotaDeductionTokens > 0) {
+      await keyService.addQuotaUsed(keyRecord.id, quotaDeductionTokens);
+    }
+
+    const logId = crypto.randomUUID();
+    const storageEngine = (globalSettings.log_storage_engine as 'd1' | 'r2') || 'd1';
+    await auditService.recordLog(
+      {
+        logId,
+        keyId: keyRecord.id,
+        protocol,
+        modelName,
+        bodyJson,
+        responseContent: usage.responseContent,
+        promptTokens: usage.promptTokens,
+        completionTokens: usage.completionTokens,
+        cacheReadInputTokens: usage.cacheReadInputTokens,
+        cacheCreationInputTokens: usage.cacheCreationInputTokens,
+        costUsd,
+        durationMs: usage.durationMs,
+        candidateName: keyRecord.candidate_name,
+        debugTrace,
+      },
+      storageEngine,
+      env.LOG_BUCKET
+    );
+  };
+
   // Construct target URL & headers via ProviderFactory / Custom Endpoint
   let targetUrl = '';
   let providerCustomHeaders: Record<string, string> = {};
 
   if (customConfig) {
     // USD keys must not reach an upstream whose model has no price, or the budget can be skipped.
-    // Token-quota keys are unchanged. Workers AI still logs 0 tokens and does not deduct quota.
+    // Token-quota keys are unchanged.
     if (
       keyRecord.quota_type === 'usd' &&
       !getConfiguredModelPrice(customConfig.model_prices, typeof modelName === 'string' ? modelName : '')
@@ -110,9 +172,12 @@ export async function proxyAndAuditRequest(
       // Mode 1: Cloudflare Workers AI (env.AI.run)
       if (env.AI) {
         try {
+          // Workers AI usage already follows the OpenAI convention (prompt_tokens
+          // includes cached tokens), so it is not passed through normalizePromptTokens.
+          const aiInputs = workersAiRunInputs(bodyJson);
           const aiResult = await env.AI.run(
             modelName,
-            bodyJson,
+            aiInputs,
             {
               gateway: {
                 id: cfGatewayId,
@@ -121,29 +186,45 @@ export async function proxyAndAuditRequest(
             }
           );
 
-          const durationMs = Date.now() - startTime;
-          const logId = crypto.randomUUID();
-          const responseStr = typeof aiResult === 'string' ? aiResult : JSON.stringify(aiResult);
+          // stream: true returns an SSE ReadableStream. JSON.stringify(stream) is
+          // "{}", so forward the bytes as an event stream and read usage off a tee.
+          // Other binding results (including image streams when stream is not set)
+          // keep the previous JSON response.
+          if (bodyJson?.stream === true && isWorkersAiEventStream(aiResult)) {
+            const [clientStream, auditStream] = aiResult.tee();
+            ctx.waitUntil(
+              (async () => {
+                const parsed = await readWorkersAiEventStream(auditStream);
+                await chargeAndRecord({
+                  promptTokens: parsed.usage.promptTokens,
+                  completionTokens: parsed.usage.completionTokens,
+                  cacheReadInputTokens: parsed.usage.cacheReadInputTokens,
+                  cacheCreationInputTokens: parsed.usage.cacheCreationInputTokens,
+                  responseContent: parsed.responseContent,
+                  durationMs: Date.now() - startTime,
+                });
+              })()
+            );
 
-          const storageEngine = (globalSettings.log_storage_engine as 'd1' | 'r2') || 'd1';
-
-          ctx.waitUntil(
-            auditService.recordLog(
-              {
-                logId,
-                keyId: keyRecord.id,
-                protocol,
-                modelName,
-                bodyJson,
-                responseContent: responseStr,
-                promptTokens: 0,
-                completionTokens: 0,
-                durationMs,
-                candidateName: keyRecord.candidate_name,
+            return new Response(clientStream, {
+              headers: {
+                'Content-Type': 'text/event-stream; charset=utf-8',
+                'Cache-Control': 'no-cache',
               },
-              storageEngine,
-              env.LOG_BUCKET
-            )
+            });
+          }
+
+          const responseStr = typeof aiResult === 'string' ? aiResult : JSON.stringify(aiResult);
+          const usage = usageFromWorkersAiResult(aiResult);
+          ctx.waitUntil(
+            chargeAndRecord({
+              promptTokens: usage.promptTokens,
+              completionTokens: usage.completionTokens,
+              cacheReadInputTokens: usage.cacheReadInputTokens,
+              cacheCreationInputTokens: usage.cacheCreationInputTokens,
+              responseContent: responseStr,
+              durationMs: Date.now() - startTime,
+            })
           );
 
           return new Response(responseStr, {
@@ -234,7 +315,7 @@ export async function proxyAndAuditRequest(
   }
 
   const isDebug = env.DEBUG === 'true' || env.DEBUG === '1';
-  const debugTrace: any = isDebug
+  debugTrace = isDebug
     ? {
         incoming_request: {
           protocol,
@@ -251,57 +332,6 @@ export async function proxyAndAuditRequest(
         parsed_chunks: [],
       }
     : undefined;
-
-  // Same token basis as the existing quota: uncached prompt (cache reads excluded) + completion.
-  const chargeAndRecord = async (usage: {
-    promptTokens: number;
-    completionTokens: number;
-    cacheReadInputTokens: number;
-    cacheCreationInputTokens: number;
-    responseContent: string;
-    durationMs: number;
-  }) => {
-    const uncachedPromptTokens = Math.max(0, usage.promptTokens - usage.cacheReadInputTokens);
-    const quotaDeductionTokens = uncachedPromptTokens + usage.completionTokens;
-    const price = getConfiguredModelPrice(
-      customConfig?.model_prices,
-      typeof modelName === 'string' ? modelName : ''
-    );
-    const costUsd = price
-      ? computeCostUsd(uncachedPromptTokens, usage.cacheReadInputTokens, usage.completionTokens, price)
-      : 0;
-
-    if (keyRecord.quota_type === 'usd') {
-      if (costUsd > 0) {
-        await keyService.addQuotaUsed(keyRecord.id, costUsd);
-      }
-    } else if (quotaDeductionTokens > 0) {
-      await keyService.addQuotaUsed(keyRecord.id, quotaDeductionTokens);
-    }
-
-    const logId = crypto.randomUUID();
-    const storageEngine = (globalSettings.log_storage_engine as 'd1' | 'r2') || 'd1';
-    await auditService.recordLog(
-      {
-        logId,
-        keyId: keyRecord.id,
-        protocol,
-        modelName,
-        bodyJson,
-        responseContent: usage.responseContent,
-        promptTokens: usage.promptTokens,
-        completionTokens: usage.completionTokens,
-        cacheReadInputTokens: usage.cacheReadInputTokens,
-        cacheCreationInputTokens: usage.cacheCreationInputTokens,
-        costUsd,
-        durationMs: usage.durationMs,
-        candidateName: keyRecord.candidate_name,
-        debugTrace,
-      },
-      storageEngine,
-      env.LOG_BUCKET
-    );
-  };
 
   // Forward Request
   let upstreamResponse: Response;
