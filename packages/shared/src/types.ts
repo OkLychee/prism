@@ -1,3 +1,9 @@
+/** USD per 1,000,000 tokens. A model is billable only when both sides are set. */
+export interface ModelPrice {
+  input_usd_per_million?: number;
+  output_usd_per_million?: number;
+}
+
 export interface UpstreamConfig {
   id: string;
   name: string;
@@ -7,7 +13,8 @@ export interface UpstreamConfig {
   base_url: string;
   api_key: string;
   api_key_configured?: boolean; // Indicates if API Key is set without exposing secret
-  available_models: string[]; // JSON Array
+  available_models: string[]; // Model ids. Stored JSON may also carry per-model prices.
+  model_prices?: Record<string, ModelPrice>;
   created_at: number;
 }
 

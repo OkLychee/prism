@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Copy, Check, Terminal, ShieldCheck, Sparkles } from 'lucide-react';
 import { api } from '../api';
-import type { InterviewKey, UpstreamConfig } from '@oklychee/prism-shared';
+import { DEFAULT_TOKEN_QUOTA_LIMIT, DEFAULT_USD_QUOTA_LIMIT, type InterviewKey, type UpstreamConfig } from '@oklychee/prism-shared';
 import { Button, Badge, DateTimePicker } from './ui';
 import { getProviderTypeLabel } from '../utils/provider';
 import { getDefaultExpirationIsoString, datetimeStringToTimestamp } from '../utils/date';
@@ -18,7 +18,7 @@ export const KeyGeneratorModal: React.FC<Props> = ({ onKeyCreated, upstreams = [
   const { t, i18n } = useTranslation();
   const [candidateName, setCandidateName] = useState('');
   const [quotaType, setQuotaType] = useState<'tokens' | 'usd'>('tokens');
-  const [quotaLimit, setQuotaLimit] = useState<number>(1000000);
+  const [quotaLimit, setQuotaLimit] = useState<number>(DEFAULT_TOKEN_QUOTA_LIMIT);
   const [selectedModels, setSelectedModels] = useState<string[]>([]);
   const [expirationDt, setExpirationDt] = useState<string>(() => getDefaultExpirationIsoString(7));
 
@@ -110,7 +110,11 @@ export const KeyGeneratorModal: React.FC<Props> = ({ onKeyCreated, upstreams = [
               {/* Tokens Button */}
               <button
                 type="button"
-                onClick={() => { setQuotaType('tokens'); setQuotaLimit(1000000); }}
+                onClick={() => {
+                  if (quotaType === 'tokens') return;
+                  setQuotaType('tokens');
+                  setQuotaLimit(DEFAULT_TOKEN_QUOTA_LIMIT);
+                }}
                 className={`px-4 py-2.5 rounded-xl border text-xs font-medium transition cursor-pointer ${
                   quotaType === 'tokens'
                     ? 'bg-primary-red-muted border-primary-red text-primary-red'
@@ -119,22 +123,27 @@ export const KeyGeneratorModal: React.FC<Props> = ({ onKeyCreated, upstreams = [
               >
                 {t('keyGenerator.quotaTokens')}
               </button>
-              {/* USD Button (Disabled - Coming soon) */}
               <button
                 type="button"
-                disabled
-                title={t('keyGenerator.comingSoon')}
-                className="px-4 py-2.5 rounded-xl border text-xs font-medium bg-color-bg-card/50 border-theme-border/50 text-color-text-muted/40 cursor-not-allowed relative group"
+                onClick={() => {
+                  if (quotaType === 'usd') return;
+                  setQuotaType('usd');
+                  setQuotaLimit(DEFAULT_USD_QUOTA_LIMIT);
+                }}
+                className={`px-4 py-2.5 rounded-xl border text-xs font-medium transition cursor-pointer ${
+                  quotaType === 'usd'
+                    ? 'bg-primary-red-muted border-primary-red text-primary-red'
+                    : 'bg-color-bg-card border-theme-border text-color-text-muted hover:border-color-text-muted'
+                }`}
               >
-                <span>{t('keyGenerator.quotaUSD')}</span>
-                <span className="ml-1 text-[10px] text-color-text-muted/60">
-                  ({t('keyGenerator.comingSoon')})
-                </span>
+                {t('keyGenerator.quotaUSD')}
               </button>
               {/* Limit Input */}
               <div className="relative">
                 <input
                   type="number"
+                  min="0"
+                  step={quotaType === 'usd' ? 'any' : '1'}
                   value={quotaLimit}
                   onChange={(e) => setQuotaLimit(Number(e.target.value))}
                   placeholder="Limit Value"

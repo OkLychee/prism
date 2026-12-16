@@ -157,7 +157,7 @@ pnpm --filter @oklychee/prism-gateway deploy
 
 ## 📌 TODO / 未来规划
 
-- [ ] 支持按美元消费额度限制候选人 Key
+- [x] 支持按美元消费额度限制候选人 Key
 - [ ] 多面试官账号支持
 - [ ] 面试题管理
 - [ ] AI 辅助智能评估

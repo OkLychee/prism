@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import { Key, ShieldAlert, ShieldCheck, Clock, Cpu, ExternalLink } from 'lucide-react';
 import type { InterviewKey } from '@oklychee/prism-shared';
 import { Badge, Button, ProgressBar } from '../../../components/ui';
+import { formatQuotaAmount } from '../../../utils/quota';
 
 interface Props {
   keys: InterviewKey[];
@@ -83,9 +84,12 @@ export const CandidateUsagePage: React.FC<Props> = ({ keys }) => {
                     </td>
                     <td className="py-3.5 px-4">
                       <div className="space-y-1 w-44">
-                        <div className="flex justify-between text-[11px] font-mono">
-                          <span>{k.quota_used.toLocaleString()}</span>
-                          <span className="text-color-text-muted">/ {k.quota_limit.toLocaleString()} {k.quota_type}</span>
+                        <div className="flex justify-between text-[11px] font-mono gap-2">
+                          <span>{formatQuotaAmount(k.quota_used, k.quota_type)}</span>
+                          <span className="text-color-text-muted">
+                            / {formatQuotaAmount(k.quota_limit, k.quota_type)}
+                            {k.quota_type === 'tokens' ? ' tokens' : ''}
+                          </span>
                         </div>
                         <ProgressBar value={quotaPercent} />
                       </div>

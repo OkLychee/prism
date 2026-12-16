@@ -10,6 +10,8 @@ import {
   openAiToAnthropicResponse,
   createOpenAiToAnthropicSseTransform,
 } from './adapter';
+import { computeCostUsd, getConfiguredModelPrice } from './pricing';
+import { unpricedModelError } from './protocol-error';
 
 export async function proxyAndAuditRequest(
   request: Request,
@@ -93,6 +95,15 @@ export async function proxyAndAuditRequest(
   let providerCustomHeaders: Record<string, string> = {};
 
   if (customConfig) {
+    // USD keys must not reach an upstream whose model has no price, or the budget can be skipped.
+    // Token-quota keys are unchanged. Workers AI still logs 0 tokens and does not deduct quota.
+    if (
+      keyRecord.quota_type === 'usd' &&
+      !getConfiguredModelPrice(customConfig.model_prices, typeof modelName === 'string' ? modelName : '')
+    ) {
+      return unpricedModelError(protocol, typeof modelName === 'string' ? modelName : '');
+    }
+
     upstreamApiKey = customConfig.api_key;
 
     if (customConfig.provider_type === 'cf_workers_ai') {
@@ -241,6 +252,55 @@ export async function proxyAndAuditRequest(
       }
     : undefined;
 
+  // Same token basis as the existing quota: uncached prompt (cache reads excluded) + completion.
+  const chargeAndRecord = async (usage: {
+    promptTokens: number;
+    completionTokens: number;
+    cacheReadInputTokens: number;
+    cacheCreationInputTokens: number;
+    responseContent: string;
+    durationMs: number;
+  }) => {
+    const uncachedPromptTokens = Math.max(0, usage.promptTokens - usage.cacheReadInputTokens);
+    const quotaDeductionTokens = uncachedPromptTokens + usage.completionTokens;
+    const price = getConfiguredModelPrice(
+      customConfig?.model_prices,
+      typeof modelName === 'string' ? modelName : ''
+    );
+    const costUsd = price ? computeCostUsd(uncachedPromptTokens, usage.completionTokens, price) : 0;
+
+    if (keyRecord.quota_type === 'usd') {
+      if (costUsd > 0) {
+        await keyService.addQuotaUsed(keyRecord.id, costUsd);
+      }
+    } else if (quotaDeductionTokens > 0) {
+      await keyService.addQuotaUsed(keyRecord.id, quotaDeductionTokens);
+    }
+
+    const logId = crypto.randomUUID();
+    const storageEngine = (globalSettings.log_storage_engine as 'd1' | 'r2') || 'd1';
+    await auditService.recordLog(
+      {
+        logId,
+        keyId: keyRecord.id,
+        protocol,
+        modelName,
+        bodyJson,
+        responseContent: usage.responseContent,
+        promptTokens: usage.promptTokens,
+        completionTokens: usage.completionTokens,
+        cacheReadInputTokens: usage.cacheReadInputTokens,
+        cacheCreationInputTokens: usage.cacheCreationInputTokens,
+        costUsd,
+        durationMs: usage.durationMs,
+        candidateName: keyRecord.candidate_name,
+        debugTrace,
+      },
+      storageEngine,
+      env.LOG_BUCKET
+    );
+  };
+
   // Forward Request
   let upstreamResponse: Response;
   try {
@@ -369,37 +429,14 @@ export async function proxyAndAuditRequest(
 
         promptTokens = normalizePromptTokens(promptTokens, cacheReadInputTokens, cacheCreationInputTokens);
 
-        // Quota deduction: Only charge uncached prompt tokens + completion tokens
-        const uncachedPromptTokens = Math.max(0, promptTokens - cacheReadInputTokens);
-        const quotaDeductionTokens = uncachedPromptTokens + completionTokens;
-        const durationMs = Date.now() - startTime;
-        const logId = crypto.randomUUID();
-
-        if (quotaDeductionTokens > 0) {
-          await keyService.addQuotaUsed(keyRecord.id, quotaDeductionTokens);
-        }
-
-        const storageEngine = (globalSettings.log_storage_engine as 'd1' | 'r2') || 'd1';
-
-        await auditService.recordLog(
-          {
-            logId,
-            keyId: keyRecord.id,
-            protocol,
-            modelName,
-            bodyJson,
-            responseContent,
-            promptTokens,
-            completionTokens,
-            cacheReadInputTokens,
-            cacheCreationInputTokens,
-            durationMs,
-            candidateName: keyRecord.candidate_name,
-            debugTrace,
-          },
-          storageEngine,
-          env.LOG_BUCKET
-        );
+        await chargeAndRecord({
+          promptTokens,
+          completionTokens,
+          cacheReadInputTokens,
+          cacheCreationInputTokens,
+          responseContent,
+          durationMs: Date.now() - startTime,
+        });
       })()
     );
 
@@ -454,36 +491,14 @@ export async function proxyAndAuditRequest(
 
         promptTokens = normalizePromptTokens(promptTokens, cacheReadInputTokens, cacheCreationInputTokens);
 
-        const uncachedPromptTokens = Math.max(0, promptTokens - cacheReadInputTokens);
-        const quotaDeductionTokens = uncachedPromptTokens + completionTokens;
-        const durationMs = Date.now() - startTime;
-        const logId = crypto.randomUUID();
-
-        if (quotaDeductionTokens > 0) {
-          await keyService.addQuotaUsed(keyRecord.id, quotaDeductionTokens);
-        }
-
-        const storageEngine = (globalSettings.log_storage_engine as 'd1' | 'r2') || 'd1';
-
-        await auditService.recordLog(
-          {
-            logId,
-            keyId: keyRecord.id,
-            protocol,
-            modelName,
-            bodyJson,
-            responseContent,
-            promptTokens,
-            completionTokens,
-            cacheReadInputTokens,
-            cacheCreationInputTokens,
-            durationMs,
-            candidateName: keyRecord.candidate_name,
-            debugTrace,
-          },
-          storageEngine,
-          env.LOG_BUCKET
-        );
+        await chargeAndRecord({
+          promptTokens,
+          completionTokens,
+          cacheReadInputTokens,
+          cacheCreationInputTokens,
+          responseContent,
+          durationMs: Date.now() - startTime,
+        });
       })()
     );
 
